@@ -93,3 +93,8 @@ diskutil eject /dev/diskN
 ## Sample Photos
 
 *(Coming soon — real captures from the Canon IXUS 30 and PowerShot S90!)*
+
+## License & Credits
+
+- **Pixeled source code:** [MIT License](LICENSE). Note that compiled `DISKBOOT.BIN` binaries linked against [CHDK](https://chdk.fandom.com/) are governed by CHDK's **GPL-2.0** license.
+- **Palettes:** Sourced from the fantastic collection at [LOSPEC](https://lospec.com/palette-list) (via [Tesseŀla](https://github.com/rberenguel/tessella)). You can see the full list with links to each in Lospec [here](https://www.mostlymaths.net/tessella/palettes.html).
