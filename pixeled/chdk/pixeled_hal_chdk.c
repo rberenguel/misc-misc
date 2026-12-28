@@ -10,6 +10,8 @@
 #include "keyboard.h"
 #include "viewport.h"
 #include "gui_draw.h"
+#include "properties.h"
+#include "shooting.h"
 #include "stdio.h"
 #include "stdlib.h"
 #include "string.h"
@@ -32,11 +34,14 @@ typedef struct {
 static const chdk_color_ref_t CHDK_REF_COLORS[] = {
     { IDX_COLOR_BLACK,      0x08, 0x08, 0x08 },
     { IDX_COLOR_WHITE,      0xFF, 0xFF, 0xFF },
+#if !defined(CAMERA_s90) && !defined(CAMERA_s95)
+    /* On S90/S95, 0x16/0x17/0x1E (Grey/LightGrey/LightRed) are semi-transparent */
     { IDX_COLOR_GREY,       0x78, 0x78, 0x78 },
     { IDX_COLOR_GREY_LT,    0xC8, 0xC8, 0xC8 },
+    { IDX_COLOR_RED_LT,     0xFF, 0x90, 0x90 },
+#endif
     { IDX_COLOR_RED_DK,     0x88, 0x20, 0x20 },
     { IDX_COLOR_RED,        0xE0, 0x38, 0x38 },
-    { IDX_COLOR_RED_LT,     0xFF, 0x90, 0x90 },
     { IDX_COLOR_GREEN_DK,   0x20, 0x70, 0x30 },
     { IDX_COLOR_GREEN,      0x38, 0xB8, 0x48 },
     { IDX_COLOR_GREEN_LT,   0x98, 0xE8, 0x98 },
@@ -50,6 +55,41 @@ static const chdk_color_ref_t CHDK_REF_COLORS[] = {
 };
 
 static uint8_t rgb_to_chdk_color(pix_rgb_t c) {
+#if defined(CAMERA_s90) || defined(CAMERA_s95)
+    /*
+     * On DIGIC 4 cameras (e.g. S90, palette type 3 = 256 x uint32_t AYVU with A=0..3),
+     * read the real 256-color hardware palette directly and pick the closest entry with
+     * A == 3 (100% opaque). Gives vastly richer, accurate swatches & preview with ZERO bleed!
+     */
+    if (vid_get_palette_type() == 3) {
+        const uint32_t *hw_pal = (const uint32_t *)vid_get_bitmap_active_palette();
+        if (hw_pal) {
+            int32_t best_d = 0x7FFFFFFF;
+            uint8_t best_hw = COLOR_BLACK;
+            for (int i = 1; i < 256; i++) {
+                uint32_t entry = hw_pal[i];
+                /* Type 3 AYVU: A=bits[31:24] (3=opaque), Y=bits[23:16], V=bits[15:8], U=bits[7:0] (unsigned 0..255 centered at 128) */
+                uint8_t a = (uint8_t)((entry >> 24) & 0xFFu);
+                if (a != 3u) continue; /* skip transparent (0) & semi-transparent (1,2) */
+                uint8_t y = (uint8_t)((entry >> 16) & 0xFFu);
+                int8_t  v = (int8_t)((int)((entry >> 8) & 0xFFu) - 128);
+                int8_t  u = (int8_t)((int)(entry & 0xFFu) - 128);
+                pix_rgb_t r;
+                pix_yuv_to_rgb(y, u, v, &r);
+                int32_t dr = (int32_t)c.r - (int32_t)r.r;
+                int32_t dg = (int32_t)c.g - (int32_t)r.g;
+                int32_t db = (int32_t)c.b - (int32_t)r.b;
+                int32_t d = dr * dr + dg * dg + db * db;
+                if (d < best_d) {
+                    best_d = d;
+                    best_hw = (uint8_t)i;
+                }
+            }
+            return best_hw;
+        }
+    }
+#endif
+
     int32_t best_d = 0x7FFFFFFF;
     uint8_t best_idx = IDX_COLOR_BLACK;
     for (size_t i = 0; i < sizeof(CHDK_REF_COLORS) / sizeof(CHDK_REF_COLORS[0]); i++) {
@@ -167,11 +207,15 @@ void pix_hal_present_overlay(const pix_workspace_t *ws, const pix_palette_t *pal
     draw_set_guard();
 }
 
-int pix_hal_overlay_intact(void) {
-    return draw_test_guard();
-}
-
 static uint8_t g_picker_bg_drawn = 0;
+
+int pix_hal_overlay_intact(void) {
+    int ok = draw_test_guard();
+    if (!ok) {
+        g_picker_bg_drawn = 0; /* force full black background repaint if Canon wiped overlay */
+    }
+    return ok;
+}
 
 void pix_hal_clear_overlay(void) {
     g_picker_bg_drawn = 0;
@@ -244,17 +288,19 @@ void pix_hal_draw_picker(uint8_t selected_idx) {
         draw_string(4, y, line,
                     MAKE_COLOR(row_bg, is_sel ? COLOR_WHITE : chdk_colors[IDX_COLOR_GREY_LT]));
 
-        /* Draw visual palette swatches on the right half (x = 148..348) */
+        /* Draw visual palette swatches on the right half (x = 148..348) with 1px border so dark swatches stand out */
         uint8_t cnt = pal->count;
         if (cnt > PIXELED_MAX_COLORS) cnt = PIXELED_MAX_COLORS;
         int sw_area = 200;
         int sw_w = (cnt > 0) ? (sw_area / cnt) : 12;
         if (sw_w > 24) sw_w = 24;
+        fill_overlay_rect(147, y, cnt * sw_w + 1, 16, COLOR_WHITE);
         for (uint8_t c = 0; c < cnt; c++) {
             uint8_t hw = rgb_to_chdk_color(pal->rgb[c]);
             fill_overlay_rect(148 + c * sw_w, y + 1, sw_w - 1, 14, hw);
         }
     }
+    draw_set_guard();
 }
 
 uint16_t pix_hal_gallery_find_last(void) {
@@ -303,7 +349,7 @@ int pix_hal_gallery_show_bmp(uint16_t seq, uint16_t total) {
     uint32_t bmp_h = get_le32(&hdr[22]);
     uint16_t bpp = (uint16_t)(hdr[28] | (hdr[29] << 8));
 
-    if (bpp != 8 || bmp_w == 0 || bmp_h == 0 || bmp_w > 640) {
+    if (bpp != 8 || bmp_w == 0 || bmp_h == 0 || bmp_w > 720) {
         fclose(f);
         draw_string(40, 110, "UNSUPPORTED BMP", MAKE_COLOR(COLOR_BLACK, COLOR_YELLOW));
         return 0;
@@ -327,7 +373,7 @@ int pix_hal_gallery_show_bmp(uint16_t seq, uint16_t total) {
     uint8_t *bm1 = bm0 + camera_screen.buffer_size;
 
     uint32_t row_bytes = (bmp_w + 3u) & ~3u;
-    static uint8_t line_buf[644];
+    static uint8_t line_buf[724];
 
     for (int sy = 0; sy < scr_h; sy++) {
         /* BMP is bottom-up */
@@ -349,6 +395,7 @@ int pix_hal_gallery_show_bmp(uint16_t seq, uint16_t total) {
     static char hud[48];
     sprintf(hud, "PIX_%04u.BMP (%u/%u) L/R:BROWSE", (unsigned)seq, (unsigned)seq, (unsigned)total);
     draw_string(4, 4, hud, MAKE_COLOR(COLOR_BLACK, COLOR_WHITE));
+    draw_set_guard();
     return 1;
 }
 
@@ -382,8 +429,14 @@ pix_key_t pix_hal_poll_key(void) {
 #ifdef CAM_HAS_JOGDIAL
     {
         long jog = get_jogdial_direction();
+#if defined(CAMERA_s90) || defined(CAMERA_s95)
+        /* On S90/S95: front lens ring switches palettes; rear jog dial controls EV exposure */
+        if (jog == JOGDIAL_LEFT)  return PIX_KEY_EV_DOWN;
+        if (jog == JOGDIAL_RIGHT) return PIX_KEY_EV_UP;
+#else
         if (jog == JOGDIAL_LEFT)  return PIX_KEY_LEFT;
         if (jog == JOGDIAL_RIGHT) return PIX_KEY_RIGHT;
+#endif
     }
 #endif
     return PIX_KEY_NONE;
@@ -429,21 +482,52 @@ void pix_hal_file_close(void *fh) {
     }
 }
 
+int16_t pix_hal_adjust_ev(int8_t step_third_ev) {
+    short ev = shooting_get_ev_correction1();
+    if (step_third_ev != 0) {
+        int next = (int)ev + (int)step_third_ev * 32; /* 32 = 1/3 EV stop */
+        if (next < -192) next = -192; /* -2.0 EV */
+        if (next >  192) next =  192; /* +2.0 EV */
+        ev = (short)next;
+        set_property_case(PROPCASE_EV_CORRECTION_1, &ev, sizeof(ev));
+        set_property_case(PROPCASE_EV_CORRECTION_2, &ev, sizeof(ev));
+    }
+    return (int16_t)ev;
+}
+
 void pix_hal_draw_hud(const char *palette_name, uint8_t low_res, uint8_t dither,
-                      uint8_t view_mode, uint8_t saved_flash) {
+                      uint8_t view_mode, int16_t ev96, uint8_t saved_flash) {
     static char hud[64];
     const char *mode_str = (dither == PIX_MODE_BAYER) ? "BAYER"
                          : (dither == PIX_MODE_ATKINSON) ? "ATKIN"
                          : "KMEAN";
-    const char *view_str = (view_mode == 0) ? "[1FPS]"
+#if defined(CAMERA_s90) || defined(CAMERA_s95)
+    const char *live_lbl = "[3FPS]";
+    const char *res_str  = low_res ? "120x90 " : "240x180";
+    const char *res_shrt = low_res ? "120  "   : "240  ";
+#else
+    const char *live_lbl = "[1FPS]";
+    const char *res_str  = low_res ? "80x60  " : "160x120";
+    const char *res_shrt = low_res ? "80x60"   : "160  ";
+#endif
+    const char *view_str = (view_mode == 0) ? live_lbl
                          : (view_mode == 1) ? "[FRZ] "
                          : "[RAW] ";
-    sprintf(hud, "%-13.13s %s %s %s%s",
-            palette_name,
-            low_res ? "80x60  " : "160x120",
-            mode_str,
-            view_str,
-            saved_flash ? " SAVED!" : "       ");
+    if (saved_flash) {
+        sprintf(hud, "%-12.12s %s %s SAVED!      ",
+                palette_name, res_str, mode_str);
+    } else if (ev96 != 0) {
+        int a = (ev96 < 0) ? -ev96 : ev96;
+        int whole = a / 96;
+        int tenth = ((a % 96) * 10 + 48) / 96;
+        if (tenth >= 10) { whole++; tenth = 0; }
+        sprintf(hud, "%-12.12s %s %s EV%c%d.%d ",
+                palette_name, res_shrt, view_str,
+                (ev96 < 0) ? '-' : '+', whole, tenth);
+    } else {
+        sprintf(hud, "%-12.12s %s %s %s  ",
+                palette_name, res_str, mode_str, view_str);
+    }
     draw_string(4, 4, hud, MAKE_COLOR(COLOR_BLACK, COLOR_WHITE));
 }
 

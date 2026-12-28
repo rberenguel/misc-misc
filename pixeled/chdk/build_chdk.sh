@@ -50,22 +50,38 @@ sed -i '' 's|#include "../src/|#include "|g' \
     "${CHDK_DIR}/core/pixeled_hal.h"
 
 echo "==> 4. Patching CHDK platform/makefile_sub.inc & core/main.c (idempotent)"
-python3 - "${CHDK_DIR}/platform/makefile_sub.inc" <<'PYEOF'
+python3 - "${CHDK_DIR}/platform/makefile_sub.inc" "${PLATFORM}" <<'PYEOF'
 import sys
-path = sys.argv[1]
+path, platform = sys.argv[1], sys.argv[2]
 with open(path, "r", encoding="utf-8") as f:
     src = f.read()
+use_fast_arm = (platform != "ixus30_sd200")
+q_obj = "pixeled_quantizer.o" if use_fast_arm else "pixeled_quantizer.thm.o"
+h_obj = "pixeled_hal_chdk.o"  if use_fast_arm else "pixeled_hal_chdk.thm.o"
 target = "firmware_crc_data.thm.o"
-add = ("firmware_crc_data.thm.o \\\n"
-       "     pixeled_palettes.thm.o pixeled_quantizer.thm.o pixeled_bmp_writer.thm.o \\\n"
-       "     pixeled_chdk.thm.o pixeled_hal_chdk.thm.o")
-src = src.replace("pixeled_quantizer.o", "pixeled_quantizer.thm.o")
-src = src.replace("pixeled_hal_chdk.o", "pixeled_hal_chdk.thm.o")
-if target in src and "pixeled_quantizer.thm.o" not in src:
+add = (f"firmware_crc_data.thm.o \\\n"
+       f"     pixeled_palettes.thm.o {q_obj} pixeled_bmp_writer.thm.o \\\n"
+       f"     pixeled_chdk.thm.o {h_obj}")
+# Normalize any previous pixeled object names
+src = src.replace("pixeled_quantizer.thm.o", q_obj).replace("pixeled_quantizer.o", q_obj)
+src = src.replace("pixeled_hal_chdk.thm.o", h_obj).replace("pixeled_hal_chdk.o", h_obj)
+if target in src and "pixeled_palettes.thm.o" not in src:
     src = src.replace(target, add, 1)
+# Strip any previous custom ARM rules and re-add if needed
+marker = "\n# Pixeled fast ARM rules\n"
+if marker in src:
+    src = src[:src.index(marker)] + "\n"
+if use_fast_arm:
+    src += (marker +
+            "pixeled_quantizer.o: $(core)/pixeled_quantizer.c\n"
+            "\t@echo $< '->' $@\n"
+            "\t$(CC) $(CFLAGS) -O2 -nostdinc -c -o $@ $<\n"
+            "pixeled_hal_chdk.o: $(core)/pixeled_hal_chdk.c\n"
+            "\t@echo $< '->' $@\n"
+            "\t$(CC) $(CFLAGS) -O2 -nostdinc -c -o $@ $<\n")
 with open(path, "w", encoding="utf-8") as f:
     f.write(src)
-print("Configured compact Thumb Pixeled objects in platform/makefile_sub.inc")
+print(f"Configured Pixeled objects for {platform} (fast_arm={use_fast_arm})")
 PYEOF
 
 python3 - "${CHDK_DIR}/core/main.c" <<'PYEOF'
@@ -91,6 +107,15 @@ old_mod = 'int no_modules_flag = stat("A/CHDK/MODULES/FSELECT.FLT",0) ? 1 : 0 ;'
 if old_mod in src:
     src = src.replace(old_mod, "int no_modules_flag = 0;", 1)
     print("Silenced missing-modules warning in core/main.c")
+# Auto-boot straight into Pixel Mode (ALT) so no PRINT/S press is needed
+auto_marker = "/* Pixeled: auto-boot into Pixel Mode */"
+if auto_marker not in src and "shooting_init();" in src:
+    src = src.replace(
+        "shooting_init();",
+        "shooting_init();\n    " + auto_marker + "\n    enter_alt(0);\n    gui_activate_alt_mode();",
+        1,
+    )
+    print("Enabled auto-boot into Pixel Mode (ALT) in core/main.c")
 with open(path, "w", encoding="utf-8") as f:
     f.write(src)
 PYEOF
@@ -124,6 +149,7 @@ PYEOF
 
 echo "==> 5. Compiling stripped DISKBOOT.BIN for ${PLATFORM} / ${PLATFORMSUB}"
 mkdir -p "${CHDK_DIR}/bin" "${CHDK_DIR}/CHDK/MODULES"
+rm -f "${CHDK_DIR}/platform/${PLATFORM}/sub/${PLATFORMSUB}/libplatformsub.a"
 MAKE_BIN="$(command -v gmake || command -v make)"
 EXTRA_MAKE_ARGS=""
 if [ -x "${CHDK_DIR}/tools/pakwif" ]; then
@@ -134,5 +160,6 @@ fi
 mkdir -p "${OUT_DIR}"
 OUT_BIN="${OUT_DIR}/DISKBOOT_${PLATFORM}_${PLATFORMSUB}.BIN"
 cp "${CHDK_DIR}/bin/DISKBOOT.BIN" "${OUT_BIN}"
-ls -lh "${OUT_BIN}"
-echo "Done! Copy ${OUT_BIN} as DISKBOOT.BIN to a bootable SD card (lock switch ON)."
+cp "${CHDK_DIR}/bin/DISKBOOT.BIN" "${OUT_DIR}/DISKBOOT.BIN"
+ls -lh "${OUT_BIN}" "${OUT_DIR}/DISKBOOT.BIN"
+echo "Done! Copy ${OUT_DIR}/DISKBOOT.BIN directly to your bootable SD card (lock switch ON)."

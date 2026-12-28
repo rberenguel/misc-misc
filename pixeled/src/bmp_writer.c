@@ -1,6 +1,6 @@
 #include "pixeled.h"
 
-#define PIXELED_BMP_MAX_OUT_W 640
+#define PIXELED_BMP_MAX_OUT_W 720
 #define PIXELED_BMP_IO_BUF    4096
 
 static void put_le16(uint8_t *p, uint16_t v) {

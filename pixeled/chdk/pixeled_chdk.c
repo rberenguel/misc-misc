@@ -35,11 +35,18 @@ enum {
     PIX_VIEW_COUNT  = 3
 };
 
-#define PIXELED_1FPS_INTERVAL_MS 900u
-
+#if defined(CAMERA_s90) || defined(CAMERA_s95)
+/* DIGIC 4 (~200+ MHz): ~3 FPS matching Tesseŀla on iPhone */
+#define PIXELED_LIVE_INTERVAL_MS 330u
 static uint8_t  g_view_mode = PIX_VIEW_1FPS;
+#else
+/* DIGIC II (IXUS 30): on-demand RAW <-> FROZEN (re-rendered) toggle via SET */
+#define PIXELED_LIVE_INTERVAL_MS 900u
+static uint8_t  g_view_mode = PIX_VIEW_RAW;
+#endif
 static uint8_t  g_preview_dirty = 1;
 static uint32_t g_last_preview_ms = 0;
+static int16_t  g_ev96 = 0;
 static uint8_t  g_picker_on = 0;
 static uint8_t  g_picker_dirty = 0;
 static uint8_t  g_was_active = 0;
@@ -79,7 +86,7 @@ static void save_current_frame(void) {
     }
 
     const pix_palette_t *pal = pix_get_palette(g_cfg.palette_idx);
-    uint8_t scale = g_cfg.low_res ? 8u : 4u; /* 640x480 + 48px strip = 640x528 */
+    uint8_t scale = g_cfg.low_res ? 6u : 3u; /* 720x540 + 48px strip = 720x588 */
     if (pix_write_bmp(&g_ws, pal, g_cfg.palette_strip, scale, hal_bmp_write_cb, fh) == 0) {
         g_saved_flash = 15;
     }
@@ -131,7 +138,7 @@ static void step_play_gallery(pix_key_t key) {
         }
     }
 
-    if (g_gal_dirty) {
+    if (g_gal_dirty || !pix_hal_overlay_intact()) {
         pix_hal_gallery_show_bmp(g_gal_cur, g_gal_max);
         g_gal_dirty = 0;
     }
@@ -190,7 +197,7 @@ void pixeled_chdk_step(void) {
                 if (g_view_mode != PIX_VIEW_RAW) g_preview_dirty = 1;
             }
         }
-        if (g_picker_on && g_picker_dirty) {
+        if (g_picker_on && (g_picker_dirty || !pix_hal_overlay_intact())) {
             pix_hal_draw_picker(g_cfg.palette_idx);
             g_picker_dirty = 0;
         }
@@ -223,12 +230,25 @@ void pixeled_chdk_step(void) {
             if (g_view_mode != PIX_VIEW_RAW) g_preview_dirty = 1;
             break;
         case PIX_KEY_SET:
+#if defined(CAMERA_s90) || defined(CAMERA_s95)
             g_view_mode = (uint8_t)((g_view_mode + 1u) % PIX_VIEW_COUNT);
+#else
+            /* IXUS 30: clean RAW <-> FROZEN (freshly re-rendered) toggle */
+            g_view_mode = (g_view_mode == PIX_VIEW_RAW) ? PIX_VIEW_FROZEN : PIX_VIEW_RAW;
+#endif
             if (g_view_mode == PIX_VIEW_RAW) {
                 pix_hal_clear_overlay();
             } else {
                 g_preview_dirty = 1;
             }
+            break;
+        case PIX_KEY_EV_DOWN:
+            g_ev96 = pix_hal_adjust_ev(-1);
+            if (g_view_mode != PIX_VIEW_RAW) g_preview_dirty = 1;
+            break;
+        case PIX_KEY_EV_UP:
+            g_ev96 = pix_hal_adjust_ev(1);
+            if (g_view_mode != PIX_VIEW_RAW) g_preview_dirty = 1;
             break;
         case PIX_KEY_SHUTTER:
             save_current_frame();
@@ -243,7 +263,7 @@ void pixeled_chdk_step(void) {
 
     const pix_palette_t *pal = pix_get_palette(g_cfg.palette_idx);
     uint32_t now = pix_hal_ticks_ms();
-    if (g_view_mode == PIX_VIEW_1FPS && (now - g_last_preview_ms >= PIXELED_1FPS_INTERVAL_MS)) {
+    if (g_view_mode == PIX_VIEW_1FPS && (now - g_last_preview_ms >= PIXELED_LIVE_INTERVAL_MS)) {
         g_preview_dirty = 1;
     }
 
@@ -259,6 +279,6 @@ void pixeled_chdk_step(void) {
     }
 
     pix_hal_draw_hud(pal ? pal->name : "?", g_cfg.low_res, g_cfg.dither,
-                     g_view_mode, g_saved_flash > 0);
+                     g_view_mode, g_ev96, g_saved_flash > 0);
     if (g_saved_flash > 0) g_saved_flash--;
 }

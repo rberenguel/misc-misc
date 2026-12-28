@@ -49,7 +49,7 @@ void pix_downsample_uyvyyy(const pix_viewport_t *vp, uint16_t dst_w, uint16_t ds
     const size_t stride = vp->row_bytes;
 
     /* Fast path: 160x120 from 240-row viewport (2 rows averaged per pixel) */
-    if (dst_w == PIXELED_NORMAL_W && dst_h == PIXELED_NORMAL_H && vp_h == 240) {
+    if (dst_w == 160 && dst_h == 120 && vp_h == 240) {
         for (uint16_t dy = 0; dy < dst_h; dy++) {
             const uint8_t *row0 = vp_buf + (size_t)(dy * 2) * stride;
             const uint8_t *row1 = row0 + stride;
@@ -75,7 +75,7 @@ void pix_downsample_uyvyyy(const pix_viewport_t *vp, uint16_t dst_w, uint16_t ds
     }
 
     /* Fast path: 80x60 from 240-row viewport (4 rows x 2 blocks averaged per pixel) */
-    if (dst_w == PIXELED_LOWRES_W && dst_h == PIXELED_LOWRES_H && vp_h == 240 && vp_blocks >= 2) {
+    if (dst_w == 80 && dst_h == 60 && vp_h == 240 && vp_blocks >= 2) {
         for (uint16_t dy = 0; dy < dst_h; dy++) {
             pix_rgb_t *out_row = ws->pixels + (size_t)dy * dst_w;
             for (uint16_t dx = 0; dx < dst_w; dx++) {
@@ -102,16 +102,18 @@ void pix_downsample_uyvyyy(const pix_viewport_t *vp, uint16_t dst_w, uint16_t ds
         return;
     }
 
-    /* Generic nearest-block fallback for any viewport geometry */
+    /* Generic high-detail path: samples individual Y pixels inside UYVYYY blocks (sharp 240x180!) */
+    static const uint8_t y_off[4] = { 1, 3, 4, 5 };
+    uint32_t vp_y_w = (uint32_t)vp_blocks * 4u;
     for (uint16_t dy = 0; dy < dst_h; dy++) {
         uint16_t sy = (uint16_t)(((uint32_t)dy * vp_h) / dst_h);
         const uint8_t *row = vp_buf + (size_t)sy * stride;
         pix_rgb_t *out_row = ws->pixels + (size_t)dy * dst_w;
         for (uint16_t dx = 0; dx < dst_w; dx++) {
-            uint16_t bx = (uint16_t)(((uint32_t)dx * vp_blocks) / dst_w);
-            const uint8_t *b = row + (size_t)bx * 6;
-            uint8_t y_avg = (uint8_t)((b[1] + b[3] + b[4] + b[5]) >> 2);
-            pix_yuv_to_rgb(y_avg, (int8_t)b[0], (int8_t)b[2], &out_row[dx]);
+            uint32_t x_y = ((uint32_t)dx * vp_y_w) / dst_w;
+            const uint8_t *b = row + (size_t)(x_y >> 2) * 6u;
+            uint8_t y_val = b[y_off[x_y & 3u]];
+            pix_yuv_to_rgb(y_val, (int8_t)b[0], (int8_t)b[2], &out_row[dx]);
         }
     }
 }
@@ -183,8 +185,9 @@ void pix_quantize_kmeans(pix_workspace_t *ws, const pix_palette_t *pal) {
         centroids[j] = ws->pixels[(j * step) % n];
     }
 
-    /* Subsample during centroid estimation for fast ARM9 live view (exact centroids, 4x faster) */
-    uint32_t sample_stride = (n > 4800u) ? 4u : 1u;
+    /* Subsample during centroid estimation (~4000 samples) for fast live view even at 240x180 */
+    uint32_t sample_stride = (n > 4800u) ? (n / 4000u) : 1u;
+    if (sample_stride == 0) sample_stride = 1u;
 
     for (uint8_t iter = 0; iter < PIXELED_KMEANS_ITERS; iter++) {
         uint32_t sum_r[PIXELED_MAX_COLORS] = {0};

@@ -26,13 +26,13 @@ extern "C" {
 #define PIXELED_VP_ROW_BYTES  ((PIXELED_VP_Y_WIDTH / 4) * 6) /* 1080 bytes/row */
 #define PIXELED_VP_SIZE       (PIXELED_VP_ROW_BYTES * PIXELED_VP_HEIGHT) /* 259,200 bytes */
 
-/* Pixel-art grid dimensions (exact 4:3 square pixels; exact vertical divisors of 240) */
-#define PIXELED_NORMAL_W      160
-#define PIXELED_NORMAL_H      120
-#define PIXELED_LOWRES_W      80
-#define PIXELED_LOWRES_H      60
+/* Pixel-art grid dimensions (exact 4:3 square pixels, Tesseŀla-grade 240x180 / 120x90) */
+#define PIXELED_NORMAL_W      240
+#define PIXELED_NORMAL_H      180
+#define PIXELED_LOWRES_W      120
+#define PIXELED_LOWRES_H      90
 
-#define PIXELED_MAX_PIXELS    (PIXELED_NORMAL_W * PIXELED_NORMAL_H) /* 19,200 */
+#define PIXELED_MAX_PIXELS    (PIXELED_NORMAL_W * PIXELED_NORMAL_H)
 #define PIXELED_MAX_COLORS    16
 #define PIXELED_KMEANS_ITERS  6
 

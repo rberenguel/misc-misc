@@ -17,6 +17,8 @@ typedef enum {
     PIX_KEY_SET,
     PIX_KEY_SHUTTER,
     PIX_KEY_MENU,
+    PIX_KEY_EV_DOWN,
+    PIX_KEY_EV_UP,
 } pix_key_t;
 
 /* Non-zero when camera is in CHDK ALT mode (both Record and Play modes) */
@@ -60,7 +62,10 @@ void  pix_hal_file_close(void *fh);
 
 /* Minimal OSD status line via CHDK draw_string() */
 void pix_hal_draw_hud(const char *palette_name, uint8_t low_res, uint8_t dither,
-                      uint8_t frozen, uint8_t saved_flash);
+                      uint8_t view_mode, int16_t ev96, uint8_t saved_flash);
+
+/* Adjust exposure compensation by step * (1/3 EV) in all modes; returns new EV96 */
+int16_t pix_hal_adjust_ev(int8_t step_third_ev);
 
 /* Physical LED feedback while saving */
 void pix_hal_set_led(int on);

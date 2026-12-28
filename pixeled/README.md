@@ -7,7 +7,7 @@ Stripped CHDK C port / dedicated pixel-art camera firmware mod for legacy Canon 
 | Camera | Platform / Sub | CPU / OS | Notes |
 |---|---|---|---|
 | **Canon IXUS 30 (SD200)** | `ixus30_sd200` / `100k` | DIGIC II / VxWorks | Pocketable; `DISKBOOT.BIN` must stay `< 136 KB`; FAT16 ≤2 GB card |
-| **Canon PowerShot S90** | `s90` / `100c` | DIGIC 4 / DryOS R39 | 3" `720px` overlay, **front lens ring** (`0xC0240306`) & rear jog dial switch palettes; FAT16 ≤4 GB bootable card |
+| **Canon PowerShot S90** | `s90` / `100c` | DIGIC 4 / DryOS R39 | 3" `720px` overlay, `240×180` high-res grid, ~3 FPS preview, **front lens ring** (`0xC0240306`) switches palettes, **rear jog dial** adjusts EV; FAT16 ≤4 GB bootable card |
 
 ## Features
 
@@ -16,22 +16,24 @@ Stripped CHDK C port / dedicated pixel-art camera firmware mod for legacy Canon 
   - `KMEAN`: Tesseŀla integer K-means + Rec. 601 luminance-rank mapping
   - `BAYER`: 8×8 Bayer ordered dithering
   - `ATKIN`: Atkinson error-diffusion dithering (crisp on faces & multi-hue palettes)
-- **Resolutions (`UP`, exact 4:3 square pixels):** `160×120` (default) ↔ `80×60` (chunky retro).
-- **~1 FPS Live Preview (`SET`):** Cycles `[1FPS]` (auto-refresh every ~0.9s) → `[FRZ]` (frozen) → `[RAW]` (clean 30fps Canon viewfinder).
+- **Resolutions (`UP`, exact 4:3 square pixels):** `240×180` ↔ `120×90` (`720×588` output on both S90 and IXUS 30).
+- **Auto-boot into Pixel Mode:** Boots straight into Pixeled on power-on (no need to press `PRINT`/`S`; tap `PRINT`/`S` only if you want to temporarily exit to native Canon UI).
+- **Live / On-Demand Preview (`SET`):** On S90 cycles `[3FPS]` → `[FRZ]` → `[RAW]`; on IXUS 30 toggles `[RAW]` (30fps viewfinder) ↔ `[FRZ]` (freshly re-rendered preview).
 - **Visual Palette Picker (`MENU`):** Scrollable list with names + color swatches (`UP`/`DOWN` ±1, `LEFT`/`RIGHT`/ring ±6, `SET` confirm).
 - **Built-in Play Gallery:** Slide physical mode switch to **Play** in ALT mode to browse saved `A/DCIM/100PIXEL/PIX_XXXX.BMP` photos (`LEFT`/`RIGHT`/ring).
-- **Fast Lossless Output:** 8-bit indexed `.BMP` (`640×528` including bottom palette strip, ~330 KB) written via Canon's DMA-safe `fopen`/`fwrite`.
+- **Fast Lossless Output:** 8-bit indexed `.BMP` with exact 24-bit Lospec palette & 48px bottom swatch strip written via Canon's DMA-safe `fopen`/`fwrite`.
 
-## Controls (in CHDK ALT Mode: `PRINT` on IXUS 30 / `S` on S90)
+## Controls (Auto-boots into Pixel Mode; `PRINT` / `S` toggles native Canon UI)
 
 | Control | Action |
 |---|---|
-| `LEFT` / `RIGHT` / S90 front ring / rear dial | Previous / Next palette (or browse in Play Gallery) |
+| `LEFT` / `RIGHT` / S90 front ring | Previous / Next palette (or browse in Play Gallery) |
+| S90 rear jog dial | Adjust exposure compensation (`±1/3 EV`, `-2.0` to `+2.0 EV`) |
 | `MENU` | Open visual Palette Picker |
-| `UP` | Toggle resolution (`160×120` ↔ `80×60`) |
+| `UP` | Toggle resolution (`240×180` ↔ `120×90`) |
 | `DOWN` | Cycle quantization (`KMEAN` → `BAYER` → `ATKIN`) |
-| `SET` | Cycle view (`[1FPS]` → `[FRZ]` → `[RAW]`) |
-| `SHUTTER` | Save `640×528` `.BMP` to `A/DCIM/100PIXEL/` (blue LED blinks while writing) |
+| `SET` | S90: `[3FPS]` → `[FRZ]` → `[RAW]`; IXUS 30: `[RAW]` ↔ `[FRZ]` (re-rendered) |
+| `SHUTTER` | Save `.BMP` to `A/DCIM/100PIXEL/` (blue LED blinks while writing) |
 
 ## Building
 
@@ -92,7 +94,15 @@ diskutil eject /dev/diskN
 
 ## Sample Photos
 
-*(Coming soon — real captures from the Canon IXUS 30 and PowerShot S90!)*
+![Canon PowerShot S90 desk shot with NA16 palette](samples/s90-na16-desk.png)
+
+*Canon PowerShot S90 (`240×180`, `KMEAN`, `NA16` palette, 3× upscaled to `720×588` with palette strip).*
+
+### Quantization / Dithering Comparison (`Golden Flame`, Canon PowerShot S90)
+
+| `KMEAN` (K-means) | `BAYER` (8×8 Ordered) | `ATKIN` (Atkinson) |
+|---|---|---|
+| ![Golden Flame K-means](samples/s90-golden-flame-kmeans.png) | ![Golden Flame Bayer](samples/s90-golden-flame-bayer.png) | ![Golden Flame Atkinson](samples/s90-golden-flame-atkinson.png) |
 
 ## License & Credits
 
