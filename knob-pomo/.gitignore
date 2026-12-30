@@ -1,0 +1,7 @@
+.pio/
+managed_components/
+dependencies.lock
+sdkconfig
+sdkconfig.waveshare_knob_1_8
+sdkconfig.old
+build/
