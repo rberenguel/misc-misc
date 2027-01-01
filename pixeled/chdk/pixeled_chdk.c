@@ -51,6 +51,9 @@ static uint8_t  g_picker_on = 0;
 static uint8_t  g_picker_dirty = 0;
 static uint8_t  g_was_active = 0;
 static uint8_t  g_was_play = 0;
+static uint8_t  g_cfg_loaded = 0;
+static uint8_t  g_cfg_dirty = 0;
+static uint32_t g_cfg_dirty_ms = 0;
 static uint8_t  g_saved_flash = 0;
 static uint16_t g_gal_cur = 0;
 static uint16_t g_gal_max = 0;
@@ -156,6 +159,10 @@ void pixeled_chdk_step(void) {
         return;
     }
     if (!g_was_active) {
+        if (!g_cfg_loaded) {
+            pix_hal_load_cfg(&g_cfg);
+            g_cfg_loaded = 1;
+        }
         pix_hal_clear_overlay();
         g_was_active = 1;
         g_was_play = 0;
@@ -194,6 +201,8 @@ void pixeled_chdk_step(void) {
             } else if (key == PIX_KEY_SET || key == PIX_KEY_MENU) {
                 g_picker_on = 0;
                 pix_hal_clear_overlay();
+                pix_hal_save_cfg(&g_cfg);
+                g_cfg_dirty = 0;
                 if (g_view_mode != PIX_VIEW_RAW) g_preview_dirty = 1;
             }
         }
@@ -215,18 +224,26 @@ void pixeled_chdk_step(void) {
             g_cfg.palette_idx = (g_cfg.palette_idx == 0)
                                     ? (uint8_t)(PIXELED_PALETTE_COUNT - 1)
                                     : (uint8_t)(g_cfg.palette_idx - 1);
+            g_cfg_dirty = 1;
+            g_cfg_dirty_ms = pix_hal_ticks_ms();
             if (g_view_mode != PIX_VIEW_RAW) g_preview_dirty = 1;
             break;
         case PIX_KEY_RIGHT:
             g_cfg.palette_idx = (uint8_t)((g_cfg.palette_idx + 1) % PIXELED_PALETTE_COUNT);
+            g_cfg_dirty = 1;
+            g_cfg_dirty_ms = pix_hal_ticks_ms();
             if (g_view_mode != PIX_VIEW_RAW) g_preview_dirty = 1;
             break;
         case PIX_KEY_UP:
             g_cfg.low_res ^= 1u;
+            g_cfg_dirty = 1;
+            g_cfg_dirty_ms = pix_hal_ticks_ms();
             if (g_view_mode != PIX_VIEW_RAW) g_preview_dirty = 1;
             break;
         case PIX_KEY_DOWN:
             g_cfg.dither = (uint8_t)((g_cfg.dither + 1u) % PIX_MODE_COUNT);
+            g_cfg_dirty = 1;
+            g_cfg_dirty_ms = pix_hal_ticks_ms();
             if (g_view_mode != PIX_VIEW_RAW) g_preview_dirty = 1;
             break;
         case PIX_KEY_SET:
@@ -251,6 +268,10 @@ void pixeled_chdk_step(void) {
             if (g_view_mode != PIX_VIEW_RAW) g_preview_dirty = 1;
             break;
         case PIX_KEY_SHUTTER:
+            if (g_cfg_dirty) {
+                pix_hal_save_cfg(&g_cfg);
+                g_cfg_dirty = 0;
+            }
             save_current_frame();
             if (g_view_mode != PIX_VIEW_RAW) {
                 const pix_palette_t *spal = pix_get_palette(g_cfg.palette_idx);
@@ -263,6 +284,10 @@ void pixeled_chdk_step(void) {
 
     const pix_palette_t *pal = pix_get_palette(g_cfg.palette_idx);
     uint32_t now = pix_hal_ticks_ms();
+    if (g_cfg_dirty && (now - g_cfg_dirty_ms >= 1500u)) {
+        pix_hal_save_cfg(&g_cfg);
+        g_cfg_dirty = 0;
+    }
     if (g_view_mode == PIX_VIEW_1FPS && (now - g_last_preview_ms >= PIXELED_LIVE_INTERVAL_MS)) {
         g_preview_dirty = 1;
     }

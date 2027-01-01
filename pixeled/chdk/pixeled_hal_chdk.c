@@ -68,18 +68,20 @@ static uint8_t rgb_to_chdk_color(pix_rgb_t c) {
             uint8_t best_hw = COLOR_BLACK;
             for (int i = 1; i < 256; i++) {
                 uint32_t entry = hw_pal[i];
-                /* Type 3 AYVU: A=bits[31:24] (3=opaque), Y=bits[23:16], V=bits[15:8], U=bits[7:0] (unsigned 0..255 centered at 128) */
+                /* Type 3 AYUV (DIGIC 4, verified via CHDK g12/lib.c):
+                 * A = bits[31:24] (3=opaque), Y = bits[23:16] (unsigned),
+                 * U = bits[15:8] (signed int8_t), V = bits[7:0] (signed int8_t). */
                 uint8_t a = (uint8_t)((entry >> 24) & 0xFFu);
                 if (a != 3u) continue; /* skip transparent (0) & semi-transparent (1,2) */
                 uint8_t y = (uint8_t)((entry >> 16) & 0xFFu);
-                int8_t  v = (int8_t)((int)((entry >> 8) & 0xFFu) - 128);
-                int8_t  u = (int8_t)((int)(entry & 0xFFu) - 128);
+                int8_t  u = (int8_t)((entry >> 8) & 0xFFu);
+                int8_t  v = (int8_t)(entry & 0xFFu);
                 pix_rgb_t r;
                 pix_yuv_to_rgb(y, u, v, &r);
                 int32_t dr = (int32_t)c.r - (int32_t)r.r;
                 int32_t dg = (int32_t)c.g - (int32_t)r.g;
                 int32_t db = (int32_t)c.b - (int32_t)r.b;
-                int32_t d = dr * dr + dg * dg + db * db;
+                int32_t d = 2 * dr * dr + 4 * dg * dg + 3 * db * db;
                 if (d < best_d) {
                     best_d = d;
                     best_hw = (uint8_t)i;
@@ -483,6 +485,7 @@ void pix_hal_file_close(void *fh) {
 }
 
 int16_t pix_hal_adjust_ev(int8_t step_third_ev) {
+#if defined(CAMERA_s90) || defined(CAMERA_s95)
     short ev = shooting_get_ev_correction1();
     if (step_third_ev != 0) {
         int next = (int)ev + (int)step_third_ev * 32; /* 32 = 1/3 EV stop */
@@ -493,6 +496,10 @@ int16_t pix_hal_adjust_ev(int8_t step_third_ev) {
         set_property_case(PROPCASE_EV_CORRECTION_2, &ev, sizeof(ev));
     }
     return (int16_t)ev;
+#else
+    (void)step_third_ev;
+    return 0;
+#endif
 }
 
 void pix_hal_draw_hud(const char *palette_name, uint8_t low_res, uint8_t dither,
@@ -503,19 +510,19 @@ void pix_hal_draw_hud(const char *palette_name, uint8_t low_res, uint8_t dither,
                          : "KMEAN";
 #if defined(CAMERA_s90) || defined(CAMERA_s95)
     const char *live_lbl = "[3FPS]";
-    const char *res_str  = low_res ? "120x90 " : "240x180";
     const char *res_shrt = low_res ? "120  "   : "240  ";
 #else
+    (void)ev96;
     const char *live_lbl = "[1FPS]";
-    const char *res_str  = low_res ? "80x60  " : "160x120";
-    const char *res_shrt = low_res ? "80x60"   : "160  ";
 #endif
+    const char *res_str  = low_res ? "120x90 " : "240x180";
     const char *view_str = (view_mode == 0) ? live_lbl
                          : (view_mode == 1) ? "[FRZ] "
                          : "[RAW] ";
     if (saved_flash) {
         sprintf(hud, "%-12.12s %s %s SAVED!      ",
                 palette_name, res_str, mode_str);
+#if defined(CAMERA_s90) || defined(CAMERA_s95)
     } else if (ev96 != 0) {
         int a = (ev96 < 0) ? -ev96 : ev96;
         int whole = a / 96;
@@ -524,11 +531,42 @@ void pix_hal_draw_hud(const char *palette_name, uint8_t low_res, uint8_t dither,
         sprintf(hud, "%-12.12s %s %s EV%c%d.%d ",
                 palette_name, res_shrt, view_str,
                 (ev96 < 0) ? '-' : '+', whole, tenth);
+#endif
     } else {
         sprintf(hud, "%-12.12s %s %s %s  ",
                 palette_name, res_str, mode_str, view_str);
     }
     draw_string(4, 4, hud, MAKE_COLOR(COLOR_BLACK, COLOR_WHITE));
+}
+
+void pix_hal_load_cfg(pix_config_t *cfg) {
+    if (!cfg) return;
+    FILE *f = fopen("A/DCIM/100PIXEL/PIXELED.CFG", "rb");
+    if (!f) return;
+    uint8_t b[8];
+    if (fread(b, 1, 8, f) == 8 && b[0] == 'P' && b[1] == 'X' && b[2] == 'C' && b[3] == '1') {
+        if (b[4] < PIXELED_PALETTE_COUNT) cfg->palette_idx = b[4];
+        cfg->low_res = b[5] ? 1u : 0u;
+        if (b[6] < PIX_MODE_COUNT) cfg->dither = b[6];
+        cfg->palette_strip = b[7] ? 1u : 0u;
+    }
+    fclose(f);
+}
+
+void pix_hal_save_cfg(const pix_config_t *cfg) {
+    if (!cfg) return;
+    mkdir_if_not_exist("A/DCIM/100PIXEL");
+    FILE *f = fopen("A/DCIM/100PIXEL/PIXELED.CFG", "wb");
+    if (!f) return;
+    uint8_t b[8] = {
+        'P', 'X', 'C', '1',
+        cfg->palette_idx,
+        cfg->low_res,
+        cfg->dither,
+        cfg->palette_strip
+    };
+    fwrite(b, 1, 8, f);
+    fclose(f);
 }
 
 void pix_hal_set_led(int on) {

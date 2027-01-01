@@ -118,9 +118,11 @@ static int   g_bat_sel = 0;
 static float g_bat_scroll = 0;
 static Glide g_bat_glide;
 
-// Completion repeat-buzz state
+// Completion repeat-buzz + white screen flash state
 static int     g_done_buzzes_left = 0;
 static int64_t g_next_done_buzz_ms = 0;
+static int64_t g_flash_until_ms = 0;
+static bool    g_flash_active = false;
 
 // Wake-tap swallow guard: ensures tapping a dimmed/sleeping screen ONLY wakes it
 static bool    g_swallow_touch = false;
@@ -213,10 +215,13 @@ static void start_done_buzz(int64_t t_ms) {
     haptic_done_cue();
     g_done_buzzes_left = 3;            // 1 immediate + 3 repeats = 4 total bursts
     g_next_done_buzz_ms = t_ms + 2000;
+    g_flash_until_ms = t_ms + 320;     // Synced 320 ms white flash at current brightness
 }
 
 static void stop_done_buzz() {
     g_done_buzzes_left = 0;
+    g_flash_until_ms = 0;
+    g_flash_active = false;
 }
 
 static void save_duration_nvs(int32_t dur_s) {
@@ -566,6 +571,14 @@ static void draw_recorded_scene(Ui &u, int64_t t_ms) {
 
 static void render_frame(int64_t t_ms) {
     if (!g_frame || g_screen_sleeping) return;
+
+    if (g_flash_active) {
+        memset(g_frame, 0xFF, SCREEN * SCREEN * sizeof(uint16_t));
+        g_screen.picture(g_frame, 0, 0, SCREEN, SCREEN);
+        g_screen.wait();
+        g_on_screen.forget();
+        return;
+    }
 
     if (g_view == View::LIGHT) {
         g_light.render_direct(g_frame, t_ms, g_brightness);
@@ -1287,6 +1300,13 @@ void loop() {
         haptic_done_cue();
         g_done_buzzes_left--;
         g_next_done_buzz_ms = t_ms + 2000;
+        g_flash_until_ms = t_ms + 320;
+    }
+
+    const bool flash_now = (g_flash_until_ms > 0 && t_ms < g_flash_until_ms);
+    if (flash_now != g_flash_active) {
+        g_flash_active = flash_now;
+        g_dirty = true;
     }
 
     if (g_stopwatch.tick(t_ms)) {

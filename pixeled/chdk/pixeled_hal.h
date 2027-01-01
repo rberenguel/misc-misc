@@ -67,6 +67,10 @@ void pix_hal_draw_hud(const char *palette_name, uint8_t low_res, uint8_t dither,
 /* Adjust exposure compensation by step * (1/3 EV) in all modes; returns new EV96 */
 int16_t pix_hal_adjust_ev(int8_t step_third_ev);
 
+/* Persist last-used palette / resolution / dither mode to A/DCIM/100PIXEL/PIXELED.CFG */
+void pix_hal_load_cfg(pix_config_t *cfg);
+void pix_hal_save_cfg(const pix_config_t *cfg);
+
 /* Physical LED feedback while saving */
 void pix_hal_set_led(int on);
 
